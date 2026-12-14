@@ -1,36 +1,31 @@
 # LifeNest AI — Development Progress
 
-**Current Phase:** Phase 13 — GitHub Repository Integration  
-**Phase Status:** Completed & Pushed to `origin/main` (Awaiting Approval for Phase 14)  
+**Current Phase:** Phase 14 — AWS Amplify Deployment Readiness  
+**Phase Status:** Completed & Verified Locally (All 14 Blueprint Phases Implemented)  
 **Last Updated:** 2026-12-14
 
 ## 1. Completed Tasks
 
-### Phases 1–12
-- Foundation & design system, PostgreSQL schema & RLS migrations (`0001`–`0008`), Supabase Auth & account isolation, responsive AppShell & Dashboard, Family Profiles (`/family`), Document Scanner & Organizer (`/documents`), Medicine Inventory (`/medicines`), Tablet Reminders (`/reminders`), Health Checkup Scheduling (`/checkups`), Hybrid AI Assistant (`/assistant`) & Diet Planner (`/diet`), Scalability/Performance optimizations, and Functional/Integration/Security/E2E testing.
+### Phases 1–13
+- Project foundation & design system, PostgreSQL schema & RLS migrations (`0001`–`0008`), Supabase Auth & account isolation, responsive AppShell & Dashboard, Family Profiles (`/family`), Document Scanner & Organizer (`/documents`), Medicine Inventory (`/medicines`), Tablet Reminders (`/reminders`), Health Checkup Scheduling (`/checkups`), Hybrid AI Assistant (`/assistant`) & Diet Planner (`/diet`), Scalability/Performance optimizations, Functional/Integration/Security/E2E tests, and GitHub Repository Integration (`anantrai249-dot/LifeNest-AI`).
 
-### Phase 13 — GitHub Repository Integration
-- Verified repository hygiene (no `.env` / `.env.local` / private key files in workspace).
-- Updated `.gitignore` to exclude `playwright-report/`, `test-results/`, and `.vite/` alongside `node_modules/`, `dist/`, `.env*` (except `!.env.example`), `*.pem`, `*.key`, and `coverage/`.
-- Added GitHub Actions CI workflow at `.github/workflows/ci.yml` running `npm ci`, `npm run lint`, `npm run typecheck`, `npm run test`, and `npm run build` on pushes and pull requests to `main`.
-- Initialized local Git repository on branch `main`, configured remote `origin` (`https://github.com/anantrai249-dot/LifeNest-AI.git`), and pushed `main` cleanly.
+### Phase 14 — AWS Amplify Deployment
+- Created `amplify.yml` build specification (`npm ci`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build`, `baseDirectory: dist`, security headers, and `no-cache` headers for `/sw.js`).
+- Authored `docs/DEPLOYMENT.md` covering Supabase migration execution, Edge Function deployment & secrets, AWS Amplify GitHub connection, public `VITE_*` variables, SPA `200 (Rewrite)` rule, and Auth URL configuration.
+- Updated `README.md`, `LandingPage.tsx`, and `PublicLayout.tsx` with clean release copy.
+- Added `tests/unit/deploymentReadiness.test.ts` verifying `amplify.yml` and deployment docs.
 
-## 2. Pending Tasks (Future Phases)
+## 2. Manual Cloud Actions Remaining (User-Controlled, ₹0 Budget Safeguard)
 
-- **Phase 14:** AWS Amplify deployment configuration (`amplify.yml`, SPA rewrite rules, environment variables guide, and deployment readiness verification).
+Per project cost-control rules (no AWS hosting resources created automatically without explicit approval):
+1. Apply `supabase/migrations/202612140001` through `0008` in Supabase SQL Editor and run `supabase/tests/two_account_isolation_verification.sql`.
+2. Deploy the 9 Edge Functions in `supabase/functions/` and configure Cron for `dispatch-reminders`.
+3. Connect `anantrai249-dot/LifeNest-AI` (`main`) in AWS Amplify Console, enter the 3 public `VITE_*` variables, and add the SPA `200 (Rewrite)` rule per `docs/DEPLOYMENT.md`.
 
-## 3. Tests Performed
+## 3. Final Verification Summary
 
 - `npm run lint` (`eslint .`): Passed with 0 errors and 0 warnings.
 - `npm run typecheck` (`tsc -b`): Passed with 0 errors.
-- `npm run test` (`vitest run`): 14 test files passed (14/14), 64 tests passed (64/64).
-- `npm run build` (`tsc -b && vite build`): Succeeded.
-- `git status` & tracked-file hygiene check: Clean working tree, zero `.env` or secret files tracked.
-
-## 4. Known Issues & Limitations
-
-- Live remote database/Auth/Edge Function runtime tests remain pending Supabase SQL migration application (`0001`–`0008`), Edge Function deployment, and `.env.local` public key setup.
-
-## 5. Next Development Phase
-
-**Phase 14 — AWS Amplify Deployment** (pending explicit user approval).
+- `npm run test` (`vitest run`): 15 test files passed (15/15), 66 tests passed (66/66).
+- `npm run build` (`tsc -b && vite build`): Succeeded with zero >500 kB chunk warnings.
+- Playwright E2E (`tests/e2e/appSmoke.spec.ts` in headless Chrome against `vite preview`): 3/3 passed.

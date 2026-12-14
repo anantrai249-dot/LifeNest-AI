@@ -72,7 +72,7 @@ export function PublicLayout({ children }: PublicLayoutProps) {
             <p className="max-w-2xl leading-relaxed">{APP_CONFIG.disclaimer}</p>
           </div>
           <p className="shrink-0 font-medium text-[var(--color-text-secondary)]">
-            Phase 13 — GitHub Repository Ready
+            LifeNest AI · Family Health Organizer
           </p>
         </div>
       </footer>

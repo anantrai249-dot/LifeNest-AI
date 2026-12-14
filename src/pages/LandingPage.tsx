@@ -53,7 +53,7 @@ export function LandingPage() {
       <section className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
         <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="max-w-3xl space-y-6">
-            <Badge variant="mint">Phase 13 · AWS Amplify Hackathon Prototype</Badge>
+            <Badge variant="mint">AWS Amplify Hackathon Edition · Privacy-First</Badge>
 
             <h1 className="text-3xl font-semibold tracking-tight text-[var(--color-text-primary)] sm:text-5xl sm:leading-tight">
               Your family&apos;s health records and medicine schedules, organized in one calm place.
