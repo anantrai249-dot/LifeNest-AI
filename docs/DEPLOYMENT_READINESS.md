@@ -1,16 +1,15 @@
 # LifeNest AI — Cloud & AWS Amplify Deployment Readiness
 
 **Date:** 2026-12-20  
-**Frontend Build:** `npm run build` (`tsc -b && vite build`) succeeded in `2.13s` (`2528` modules, Playwright `5/5` passed on `dist/` via `vite preview`)
+**Frontend Build:** `npm run build` (`tsc -b && vite build`) succeeded in `1.49s` (`2530` modules, Vitest `99/99` passed across `20` files, Playwright `5/5` passed on `dist/` via `vite preview`)
 
 ---
 
 ## 1. GitHub & Source Control Readiness
 
-- **`.gitignore`:** Excludes `node_modules/`, `dist/`, `.env`, `.env.*`, `!.env.example`, `*.local`, `*.pem`, `*.key`, `coverage/`, `playwright-report/`, `test-results/`.
+- **`.gitignore`:** Excludes `node_modules/`, `dist/`, `.env`, `.env.*`, `!.env.example`, `*.local`, `*.pem`, `*.key`, `coverage/`, `playwright-report/`, `test-results/`, `playwright/.auth/`, `.auth/`, `*.auth.json`, and `supabase/.temp/`.
 - **Tracked Env Files:** Only `.env.example` is tracked; `.env.local` is untracked and ignored.
-- **Git History Scan:** Zero secrets or private keys committed anywhere in repo history.
-- **Pending Action (Awaiting Approval):** Uncommitted local files (migrations `0011` & `0012`, rollbacks, `_shared/aiQuota.ts`, AI Edge Functions, `DietPlannerPage.tsx` UI attribution, `scripts/importMedicineCatalog.*`, tests, and docs) need commit & push when approved.
+- **Git History Scan:** Zero secrets or private keys committed anywhere in repo history (`166a99c`, `8831c24`, and docs update commit).
 
 ---
 
@@ -40,3 +39,4 @@
   - Audited `junioralive/Indian-Medicine-Dataset`: repository `LICENSE` is a standard MIT software notice (`"in the Software"`), and `README.md` provides no upstream data publisher citation or proof of redistribution rights for commercial drug/MRP tables. Import was stopped cleanly per project policy (`medicine_catalog` remains at `0` rows). Importer tool ([`scripts/importMedicineCatalog.mjs`](file:///c:/Users/anant/Desktop/LifeNest-AI/scripts/importMedicineCatalog.mjs)) passed `--dry-run` (`2` synthetic rows) and unit tests (`2/2`).
   - Recommended licensed Indian alternatives to evaluate next: **PMBJP / Jan Aushadhi** product list (Government Open Data License - India) or **ABDM Drug Registry**.
 - **USDA FoodData Central Status:** `generate-diet` (v12) sends the documented `POST /fdc/v1/foods/search` + `X-Api-Key` header cleanly; live execution against `USDA_API_KEY` observed `usdaHttpStatus: 400` from USDA's upstream service, so plans safely mark `usdaSourceUsed: false` and display explicit `"Gemini AI Suggestions"` + `"USDA Reference Unavailable"` badges without fabricating nutrients.
+- **Manual Hardware & Interactive Checks:** Actual camera hardware capture and real-world Tesseract.js OCR accuracy on physical medicine packs/prescriptions, plus interactive email confirmation, Google OAuth consent, and OS Web Push notifications require manual verification in a live HTTPS browser session.

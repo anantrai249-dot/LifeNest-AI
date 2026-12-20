@@ -22,13 +22,13 @@ All approved database security optimizations, atomic pre-Gemini quota reservatio
 
 | Suite / Execution Layer | Executed | Passed | Failed | Skipped / Blocked | Notes |
 |---|---:|---:|---:|---:|---|
-| Vitest (`npm run test` — 19 files) | 92 | 92 | 0 | 0 | Unit, integration, security, `importMedicineCatalog.mjs`, `reserveAiQuota`/`finalizeAiQuota`, `DietPlannerPage` attribution |
+| Vitest (`npm run test` — 20 files) | 99 | 99 | 0 | 0 | Unit, integration, security, `importMedicineCatalog.mjs`, `reserveAiQuota`/`finalizeAiQuota`, `DietPlannerPage` attribution, and `medicineScan.test.tsx` |
 | Playwright E2E (`npm run test:e2e` — Chrome) | 5 | 5 | 0 | 0 | Live `vite preview` (`1440x900`, `1366x768`, `768x1024`, `390x844`), `/sw.js` SW registration, redirects, 404 |
 | Live Cloud Regression Script (`live_cloud_regression.mjs`) | 32 | 32 | 0 | 0 | Live Supabase Auth, 8 modules, storage, 8 user-callable Edge Functions, 6x concurrent `assistant-chat` (`3x 200`, `3x 429`), isolation, `delete-account` for A & B |
 | Live Transacted SQL Suites (`two_account_isolation_verification.sql` & `quota_reservation_verification.sql`) | 2 | 2 | 0 | 0 | Executed in remote Postgres `BEGIN; ... ROLLBACK;` covering cross-account RLS, reservation expiry, duplicate replay, burst lock, global `250` cap, `authenticated` block |
 | Live Infrastructure Audits (`functions list`, `secrets list`, ACL/RLS/proc queries, Cron history, zero leftover users) | 8 | 8 | 0 | 0 | Verified `16/16` RLS tables (`db_size = 13 MB`), `9/9` active Edge Functions, `13` clean secrets, `lifenest-tablet-reminders` Cron `runid 33` (`HTTP 200`) |
-| Static & Build Pipeline (`lint`, `typecheck`, `build`) | 3 | 3 | 0 | 0 | Exit code `0` (`vite build` completed in `2.13s`) |
-| **Combined Verified Total** | **142** | **142** | **0** | **0** *(plus USDA upstream `400` fallback, catalog provenance gate stop, & 3 manual interactive items)* | Zero failing tests after all final optimizations |
+| Static & Build Pipeline (`lint`, `typecheck`, `build`) | 3 | 3 | 0 | 0 | Exit code `0` (`vite build` completed in `1.49s`) |
+| **Combined Verified Total** | **149** | **149** | **0** | **0** *(plus USDA upstream `400` fallback, catalog provenance gate stop, & manual interactive/hardware items)* | Zero failing tests across all automated suites |
 
 ---
 
@@ -49,6 +49,7 @@ All approved database security optimizations, atomic pre-Gemini quota reservatio
 2. Interactive **Google OAuth consent flow** after adding final AWS Amplify domain to Supabase Auth redirect URLs.
 3. Live **OS desktop/mobile browser Web Push popup** and click navigation in an interactive browser window.
 4. Sourcing an officially licensed Indian medicine dataset (e.g., **PMBJP / Jan Aushadhi portal** under *Government Open Data License - India* or **ABDM Drug Registry**) if catalog seeding is desired.
+5. Testing actual device camera hardware (`getUserMedia` / mobile camera) and real-world browser OCR accuracy on physical medicine strips, boxes, pharmacy bills, and handwritten/printed prescriptions (automated Vitest checks mock `extractDocumentTextInBrowser`).
 
 ---
 
