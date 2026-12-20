@@ -25,6 +25,8 @@ export interface ParsedDocumentMetadata {
   medicinesText: string;
   dosageInstructions: string;
   checkupInstructions: string;
+  manufacturer?: string;
+  batchNumber?: string;
   extractionMethod: 'pdf-text' | 'ocr-image' | 'ocr-pdf' | 'manual';
 }
 
@@ -56,6 +58,8 @@ export const documentReviewSchema = z.object({
     .string()
     .trim()
     .max(1000, 'Checkup instructions must be at most 1000 characters.'),
+  manufacturer: z.string().trim().max(160).optional(),
+  batchNumber: z.string().trim().max(60).optional(),
   extractedText: z.string().max(50000, 'Extracted text exceeds maximum allowed length.'),
   verificationStatus: z.enum(['pending_review', 'verified', 'rejected']),
   reviewConfirmed: z.boolean().refine((val) => val === true, {

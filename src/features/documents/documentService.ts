@@ -172,6 +172,8 @@ function buildMetadataJson(
     medicinesText: sanitizePlainText(values.medicinesText),
     dosageInstructions: sanitizePlainText(values.dosageInstructions),
     checkupInstructions: sanitizePlainText(values.checkupInstructions),
+    ...(values.manufacturer ? { manufacturer: sanitizePlainText(values.manufacturer) } : {}),
+    ...(values.batchNumber ? { batchNumber: sanitizePlainText(values.batchNumber) } : {}),
     extractionMethod: method,
   };
 }

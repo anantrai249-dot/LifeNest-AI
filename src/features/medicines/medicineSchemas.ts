@@ -12,6 +12,16 @@ export const medicineFormSchema = z
   .object({
     medicineName: nonEmptyTextSchema('Medicine name', 160),
     strength: z.string().trim().max(60, 'Strength must be at most 60 characters.'),
+    manufacturer: z
+      .string()
+      .trim()
+      .max(160, 'Manufacturer name must be at most 160 characters.')
+      .optional(),
+    batchNumber: z
+      .string()
+      .trim()
+      .max(60, 'Batch number must be at most 60 characters.')
+      .optional(),
     dosageInstructions: z
       .string()
       .trim()

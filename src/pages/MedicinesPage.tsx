@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckCircle2, Edit3, History, PackagePlus, Pill, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, Edit3, History, PackagePlus, Pill, Plus, ScanText, Trash2 } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Breadcrumbs } from '@/components/common/Breadcrumbs';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -17,6 +17,7 @@ import { useActiveMember } from '@/context/useActiveMember';
 import { useAuth } from '@/features/auth/useAuth';
 import { useDocumentSummaries } from '@/features/documents/useDocumentQueries';
 import { useFamilyMembers } from '@/features/family/useFamilyQueries';
+import { MedicineScanPanel } from '@/features/medicines/MedicineScanPanel';
 import {
   medicineFormSchema,
   refillStockSchema,
@@ -65,6 +66,7 @@ export function MedicinesPage() {
   const [searchText, setSearchText] = useState('');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [showForm, setShowForm] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
   const [editingMedicine, setEditingMedicine] = useState<MedicineRow | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [refillTargetId, setRefillTargetId] = useState<string | null>(null);
@@ -147,7 +149,64 @@ export function MedicinesPage() {
     if (item.strength && !form.getValues('strength').trim()) {
       form.setValue('strength', item.strength, { shouldDirty: true, shouldValidate: true });
     }
+    if (item.manufacturer_name && !(form.getValues('manufacturer') ?? '').trim()) {
+      form.setValue('manufacturer', item.manufacturer_name, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
     setCatalogDropdownOpen(false);
+  };
+
+  const handleApplyScannedMedicineToForm = (draft: {
+    medicineName: string;
+    strength: string;
+    manufacturer: string;
+    batchNumber: string;
+    currentStock: number;
+    expiryDate: string;
+    dosageInstructions: string;
+    prescriptionId: string;
+  }) => {
+    const defaultMember =
+      selectedMemberId !== 'all' && selectedMemberId !== 'self' ? selectedMemberId : '';
+    setEditingMedicine(null);
+    setActionError(null);
+    setActionNotice(
+      'OCR fields loaded into the form below. Review and verify before saving to inventory.'
+    );
+    setCatalogDropdownOpen(false);
+    form.reset({
+      medicineName: draft.medicineName,
+      strength: draft.strength,
+      manufacturer: draft.manufacturer,
+      batchNumber: draft.batchNumber,
+      dosageInstructions: draft.dosageInstructions,
+      currentStock: draft.currentStock,
+      expiryDate: draft.expiryDate,
+      startDate: '',
+      endDate: '',
+      memberId: defaultMember,
+      prescriptionId: draft.prescriptionId,
+      isVerified: false,
+      isActive: true,
+    });
+    setShowScanner(false);
+    setShowForm(true);
+  };
+
+  const handleSaveMultipleScanned = async (items: MedicineFormValues[]) => {
+    setActionError(null);
+    setActionNotice(null);
+    let savedCount = 0;
+    for (const item of items) {
+      await createMutation.mutateAsync(item);
+      savedCount += 1;
+    }
+    setShowScanner(false);
+    setActionNotice(
+      `Saved ${savedCount} verified ${savedCount === 1 ? 'medicine' : 'medicines'} to inventory.`
+    );
   };
 
   const openAddForm = () => {
@@ -160,6 +219,8 @@ export function MedicinesPage() {
     form.reset({
       medicineName: '',
       strength: '',
+      manufacturer: '',
+      batchNumber: '',
       dosageInstructions: '',
       currentStock: 10,
       expiryDate: '',
@@ -181,6 +242,8 @@ export function MedicinesPage() {
     form.reset({
       medicineName: med.medicine_name,
       strength: med.strength ?? '',
+      manufacturer: '',
+      batchNumber: '',
       dosageInstructions: med.dosage_instructions ?? '',
       currentStock: med.current_stock,
       expiryDate: med.expiry_date ?? '',
@@ -272,10 +335,25 @@ export function MedicinesPage() {
         description="Track prescribed tablets, stock levels, expiry dates, and confirmed consumption history."
         badgeText={`Filter: ${selectedMemberLabel}`}
         actions={
-          <Button variant="primary" size="sm" disabled={!isConfigured} onClick={openAddForm}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add Medicine</span>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!isConfigured}
+              onClick={() => {
+                setActionError(null);
+                setActionNotice(null);
+                setShowScanner((prev) => !prev);
+              }}
+            >
+              <ScanText className="h-4 w-4" aria-hidden="true" />
+              <span>Scan Medicine / Rx</span>
+            </Button>
+            <Button variant="primary" size="sm" disabled={!isConfigured} onClick={openAddForm}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Medicine</span>
+            </Button>
+          </div>
         }
       />
 
@@ -293,6 +371,19 @@ export function MedicinesPage() {
 
       {actionError && <Alert variant="danger">{actionError}</Alert>}
       {actionNotice && <Alert variant="success">{actionNotice}</Alert>}
+
+      {/* Scan Medicine Strip / Box / Prescription / Bill Panel */}
+      {showScanner && (
+        <MedicineScanPanel
+          isConfigured={isConfigured}
+          defaultMemberId={
+            selectedMemberId !== 'all' && selectedMemberId !== 'self' ? selectedMemberId : ''
+          }
+          onApplySingleToForm={handleApplyScannedMedicineToForm}
+          onSaveMultipleMedicines={handleSaveMultipleScanned}
+          onClose={() => setShowScanner(false)}
+        />
+      )}
 
       {/* Add / Edit Medicine Form */}
       {showForm && (
@@ -364,6 +455,24 @@ export function MedicinesPage() {
                     id="med-strength"
                     placeholder="e.g., 500 mg"
                     {...form.register('strength')}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="med-manufacturer">Manufacturer (optional)</Label>
+                  <Input
+                    id="med-manufacturer"
+                    placeholder="e.g., Micro Labs Ltd"
+                    {...form.register('manufacturer')}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="med-batch">Batch number (optional)</Label>
+                  <Input
+                    id="med-batch"
+                    placeholder="e.g., DL6509A"
+                    {...form.register('batchNumber')}
                   />
                 </div>
 
