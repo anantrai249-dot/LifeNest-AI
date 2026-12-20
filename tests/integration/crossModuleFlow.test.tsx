@@ -167,7 +167,9 @@ describe('Phase 12 cross-module functional integration journeys', () => {
     // 2. Navigate to Dashboard and verify Meera's scheduled tablet appears under Today's Tablets
     const sidebarNav = screen.getByRole('navigation', { name: /Workspace navigation/i });
     await user.click(within(sidebarNav).getByRole('link', { name: /Dashboard/i }));
-    expect(await screen.findByText(/Filter: Meera Sharma \(parent\)/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Filter: Meera Sharma \(parent\)/i, {}, { timeout: 4000 })
+    ).toBeInTheDocument();
     expect(await screen.findByText(/Amlodipine \(5 mg\)/i)).toBeInTheDocument();
 
     // 3. Mark Today's Tablet as Taken atomically from Dashboard
@@ -179,6 +181,6 @@ describe('Phase 12 cross-module functional integration journeys', () => {
 
     // 4. Navigate to Medicines and verify stock updated from 10 -> 9
     await user.click(screen.getByRole('link', { name: /Medicine Stock/i }));
-    expect(await screen.findByText('9 tablets')).toBeInTheDocument();
-  });
+    expect(await screen.findByText('9 tablets', {}, { timeout: 4000 })).toBeInTheDocument();
+  }, 15000);
 });

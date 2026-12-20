@@ -33,6 +33,20 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+export function haveEqualApplicationServerKey(
+  subscription: PushSubscription,
+  expectedKey: Uint8Array
+): boolean {
+  const rawKey = subscription.options?.applicationServerKey;
+  if (!rawKey) return false;
+  const currentBytes = new Uint8Array(rawKey);
+  if (currentBytes.length !== expectedKey.length) return false;
+  for (let i = 0; i < expectedKey.length; i++) {
+    if (currentBytes[i] !== expectedKey[i]) return false;
+  }
+  return true;
+}
+
 export async function enableBrowserPushNotifications(userId: string): Promise<{ endpoint: string }> {
   const status = getPushSupportStatus();
   if (!status.supported) {
@@ -59,12 +73,44 @@ export async function enableBrowserPushNotifications(userId: string): Promise<{ 
 
   const existing = await registration.pushManager.getSubscription();
   const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-  const subscription =
-    existing ??
-    (await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: applicationServerKey.buffer as ArrayBuffer,
-    }));
+
+  let subscription: PushSubscription;
+  if (existing && haveEqualApplicationServerKey(existing, applicationServerKey)) {
+    subscription = existing;
+  } else {
+    if (existing) {
+      const oldEndpoint = existing.endpoint;
+      await existing.unsubscribe();
+      await client
+        .from('push_subscriptions')
+        .update({ is_active: false })
+        .eq('user_id', userId)
+        .eq('endpoint', oldEndpoint);
+    }
+
+    try {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey.buffer as ArrayBuffer,
+      });
+    } catch {
+      // Recover if browser still holds a stale subscription bound to an older VAPID key
+      const stale = await registration.pushManager.getSubscription();
+      if (stale) {
+        const staleEndpoint = stale.endpoint;
+        await stale.unsubscribe();
+        await client
+          .from('push_subscriptions')
+          .update({ is_active: false })
+          .eq('user_id', userId)
+          .eq('endpoint', staleEndpoint);
+      }
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey.buffer as ArrayBuffer,
+      });
+    }
+  }
 
   const subscriptionJson = subscription.toJSON();
   const endpoint = subscription.endpoint;

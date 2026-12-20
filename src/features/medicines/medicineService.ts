@@ -5,6 +5,19 @@ import type { Database, MedicineLogStatus } from '@/types/database';
 
 export type MedicineRow = Database['public']['Tables']['medicines']['Row'];
 export type MedicineLogRow = Database['public']['Tables']['medicine_logs']['Row'];
+export type MedicineCatalogRow = Database['public']['Tables']['medicine_catalog']['Row'];
+
+export type MedicineCatalogSuggestion = Pick<
+  MedicineCatalogRow,
+  | 'id'
+  | 'medicine_name'
+  | 'generic_name'
+  | 'salt_composition'
+  | 'strength'
+  | 'dosage_form'
+  | 'manufacturer_name'
+  | 'pack_size_label'
+>;
 
 function toSafeMedicineError(error: unknown, fallback: string): string {
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
@@ -215,4 +228,47 @@ export async function refillAtomicMedicineStock(
   }
 
   return data;
+}
+
+/**
+ * Queries the read-only medicine_catalog table for brand, generic, or salt composition matches.
+ * Safely strips PostgREST filter operators and degrades to an empty array if migration 0009 is pending.
+ */
+export async function searchMedicineCatalog(
+  searchTerm: string,
+  limit = 8
+): Promise<MedicineCatalogSuggestion[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const cleaned = sanitizePlainText(searchTerm)
+    .replace(/[,().*%]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length < 2) {
+    return [];
+  }
+
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 20);
+  const pattern = `%${cleaned}%`;
+
+  const { data, error } = await client
+    .from('medicine_catalog')
+    .select(
+      'id, medicine_name, generic_name, salt_composition, strength, dosage_form, manufacturer_name, pack_size_label'
+    )
+    .eq('is_active', true)
+    .eq('is_discontinued', false)
+    .or(
+      `normalized_name.ilike.${pattern},generic_name.ilike.${pattern},salt_composition.ilike.${pattern}`
+    )
+    .order('medicine_name', { ascending: true })
+    .limit(safeLimit);
+
+  if (error) {
+    return [];
+  }
+
+  return (data ?? []) as MedicineCatalogSuggestion[];
 }

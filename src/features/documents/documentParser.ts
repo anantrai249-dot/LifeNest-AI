@@ -19,26 +19,56 @@ function deriveTitleFromFileName(fileName: string): string {
 function detectDocumentType(text: string, fileName: string): DocumentType {
   const combined = `${fileName} ${text}`.toLowerCase();
 
-  if (/\b(rx|prescription|tablet|capsule|syrup|dosage|mg|twice daily|once daily)\b/.test(combined)) {
-    return 'prescription';
-  }
-  if (/\b(vaccine|vaccination|immunization|booster|dose\s*\d)\b/.test(combined)) {
+  if (/\b(vaccine|vaccination|immunization|booster|covishield|covaxin|dose\s*\d)\b/.test(combined)) {
     return 'vaccination_card';
   }
-  if (/\b(invoice|receipt|bill|amount due|total paid|pharmacy bill|gst)\b/.test(combined)) {
+  if (/\b(invoice|receipt|pharmacy bill|medical bill|amount due|total paid|gst|tax invoice)\b/.test(combined)) {
     return 'medical_bill';
   }
   if (/\b(insurance|policy|coverage|claim|premium|subscriber)\b/.test(combined)) {
     return 'insurance';
   }
-  if (/\b(report|lab|laboratory|hemoglobin|cbc|x-ray|mri|ultrasound|cholesterol|glucose)\b/.test(combined)) {
+  if (/\b(rx|prescription|tablet|capsule|syrup|dosage|mg|twice daily|once daily)\b/.test(combined)) {
+    return 'prescription';
+  }
+  if (/\b(report|lab|laboratory|hemoglobin|cbc|x-ray|mri|ultrasound|cholesterol|glucose|blood test)\b/.test(combined)) {
     return 'medical_report';
+  }
+  if (/\bbill\b/.test(combined)) {
+    return 'medical_bill';
   }
   if (/\b(id card|aadhaar|passport|personal)\b/.test(combined)) {
     return 'personal';
   }
   return 'other';
 }
+
+const MONTH_INDEX: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
 
 function extractFirstIsoDate(text: string): string {
   const isoMatch = text.match(/\b(20\d{2}|19\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
@@ -52,6 +82,18 @@ function extractFirstIsoDate(text: string): string {
     const month = slashMatch[2].padStart(2, '0');
     const year = slashMatch[3];
     return `${year}-${month}-${day}`;
+  }
+
+  const namedMonthMatch = text.match(
+    /\b(0?[1-9]|[12]\d|3[01])\s+(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december),?\s+(20\d{2}|19\d{2})\b/i
+  );
+  if (namedMonthMatch) {
+    const day = namedMonthMatch[1].padStart(2, '0');
+    const month = MONTH_INDEX[namedMonthMatch[2].toLowerCase()];
+    const year = namedMonthMatch[3];
+    if (month) {
+      return `${year}-${month}-${day}`;
+    }
   }
 
   return '';

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { APP_LIMITS } from '@/config/limits';
 import {
   validateDocumentFileForUpload,
@@ -34,23 +35,138 @@ export interface DocumentUsageStats {
   totalBytes: number;
 }
 
-function toSafeDocumentError(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-    const msg = error.message.toLowerCase();
-    if (msg.includes('50 documents')) {
-      return `Maximum limit of ${APP_LIMITS.maxDocumentsPerAccount} documents reached.`;
-    }
-    if (msg.includes('25 mb')) {
-      return 'Maximum account document storage limit (25 MB) exceeded.';
-    }
-    if (msg.includes('row-level security')) {
-      return 'You are not authorized to access or modify this document.';
-    }
+function readErrorMeta(error: unknown): { message: string; code: string; status: string } {
+  if (!error || typeof error !== 'object') {
+    return { message: '', code: '', status: '' };
   }
-  return fallback;
+  const rec = error as Record<string, unknown>;
+  const message = typeof rec.message === 'string' ? rec.message : '';
+  const code = typeof rec.code === 'string' ? rec.code : '';
+  const status =
+    typeof rec.statusCode === 'string' || typeof rec.statusCode === 'number'
+      ? String(rec.statusCode)
+      : typeof rec.status === 'string' || typeof rec.status === 'number'
+        ? String(rec.status)
+        : '';
+  return { message, code, status };
 }
 
-function buildMetadataJson(values: DocumentReviewFormValues, method: ParsedDocumentMetadata['extractionMethod']): Json {
+/**
+ * Translates raw Supabase Storage and PostgREST errors into clear, actionable categories
+ * without exposing sensitive tokens or document contents.
+ */
+export function toSafeDocumentError(error: unknown, fallback: string): string {
+  const { message, code, status } = readErrorMeta(error);
+  const combined = `${code} ${status} ${message}`.toLowerCase();
+
+  if (combined.includes('bucket not found') || combined.includes('nosuchbucket')) {
+    return `Private storage bucket '${PRIVATE_DOCUMENT_BUCKET}' was not found. Apply migration 202612140004_private_storage_bucket.sql in the Supabase SQL Editor.`;
+  }
+
+  if (
+    combined.includes('pgrst205') ||
+    combined.includes('could not find the table') ||
+    combined.includes('42p01') ||
+    (combined.includes('relation') && combined.includes('does not exist'))
+  ) {
+    return "Database table 'public.documents' was not found. Apply migrations 202612140001 through 202612140008 in the Supabase SQL Editor.";
+  }
+
+  if (
+    status === '401' ||
+    combined.includes('invalid jwt') ||
+    combined.includes('jwt expired') ||
+    combined.includes('session_not_found') ||
+    combined.includes('auth session missing') ||
+    combined.includes('authentication required') ||
+    combined.includes('not authenticated')
+  ) {
+    return 'Authentication required: your session is missing or expired. Please sign in again.';
+  }
+
+  if (
+    status === '403' ||
+    code === '42501' ||
+    combined.includes('row-level security') ||
+    combined.includes('permission denied') ||
+    combined.includes('not authorized') ||
+    combined.includes('unauthorized')
+  ) {
+    return 'Permission denied by database or storage security policy. Verify you are signed in as the owning account and RLS policies are applied.';
+  }
+
+  if (
+    status === '415' ||
+    combined.includes('mime type') ||
+    combined.includes('invalid_mime_type') ||
+    combined.includes('unsupported media type')
+  ) {
+    return 'Unsupported file type. Only PDF, JPEG, PNG, and WebP files are allowed.';
+  }
+
+  if (combined.includes('50 documents')) {
+    return `Maximum limit of ${APP_LIMITS.maxDocumentsPerAccount} documents reached.`;
+  }
+
+  if (combined.includes('25 mb')) {
+    return 'Maximum account document storage limit (25 MB) exceeded.';
+  }
+
+  if (
+    status === '413' ||
+    combined.includes('maximum allowed size') ||
+    combined.includes('payload too large') ||
+    combined.includes('entity too large')
+  ) {
+    return 'File exceeds the 5 MB maximum upload size limit.';
+  }
+
+  if (
+    combined.includes('failed to fetch') ||
+    combined.includes('networkerror') ||
+    combined.includes('network request failed') ||
+    combined.includes('load failed') ||
+    combined.includes('timeout') ||
+    combined.includes('econnrefused')
+  ) {
+    return 'Network error while reaching Supabase. Check your internet connection and try again.';
+  }
+
+  const sanitizedMsg = sanitizePlainText(message).slice(0, 140);
+  return sanitizedMsg ? `${fallback} (${sanitizedMsg})` : fallback;
+}
+
+/**
+ * Derives and verifies the authenticated user's UUID directly from Supabase Auth
+ * rather than trusting client-supplied identifiers alone.
+ */
+async function requireVerifiedSessionUserId(
+  client: SupabaseClient<Database>,
+  expectedUserId?: string
+): Promise<string> {
+  if (typeof client.auth?.getUser !== 'function') {
+    if (!expectedUserId) {
+      throw new Error('Authentication required: your session is missing or expired.');
+    }
+    return expectedUserId;
+  }
+
+  const { data, error } = await client.auth.getUser();
+  if (error || !data?.user?.id) {
+    throw new Error('Authentication required: your session is missing or expired. Please sign in again.');
+  }
+
+  if (expectedUserId && data.user.id !== expectedUserId) {
+    throw new Error('Permission denied: active session does not match requested account.');
+  }
+
+  return data.user.id;
+}
+
+function buildMetadataJson(
+  values: DocumentReviewFormValues,
+  method: ParsedDocumentMetadata['extractionMethod']
+): Json {
   return {
     doctorName: sanitizePlainText(values.doctorName),
     medicinesText: sanitizePlainText(values.medicinesText),
@@ -95,10 +211,12 @@ export async function getDocumentUsageStats(userId: string): Promise<DocumentUsa
     return { documentCount: 0, totalBytes: 0 };
   }
 
+  const verifiedUserId = await requireVerifiedSessionUserId(client, userId);
+
   const { data, error } = await client
     .from('documents')
     .select('file_size')
-    .eq('user_id', userId);
+    .eq('user_id', verifiedUserId);
 
   if (error) {
     throw new Error(toSafeDocumentError(error, 'Unable to check document storage usage.'));
@@ -119,10 +237,12 @@ export async function listDocumentSummaries(
   const client = getSupabaseClient();
   if (!client) return [];
 
+  const verifiedUserId = await requireVerifiedSessionUserId(client, userId);
+
   let query = client
     .from('documents')
     .select('id, title, document_type, document_date, user_id, storage_path')
-    .eq('user_id', userId);
+    .eq('user_id', verifiedUserId);
 
   if (documentType) {
     query = query.eq('document_type', documentType);
@@ -148,6 +268,8 @@ export async function listDocuments(
     return { items: [], totalCount: 0 };
   }
 
+  const verifiedUserId = await requireVerifiedSessionUserId(client, userId);
+
   const page = Math.max(1, filters.page ?? 1);
   const pageSize = APP_LIMITS.searchResultsPerPage;
   const from = (page - 1) * pageSize;
@@ -156,7 +278,7 @@ export async function listDocuments(
   let query = client
     .from('documents')
     .select('*', { count: 'exact' })
-    .eq('user_id', userId);
+    .eq('user_id', verifiedUserId);
 
   if (filters.memberId && filters.memberId !== 'all' && filters.memberId !== 'self') {
     query = query.eq('member_id', filters.memberId);
@@ -209,6 +331,8 @@ export async function uploadAndSaveDocument(input: {
     throw new Error('Supabase configuration is missing.');
   }
 
+  const verifiedUserId = await requireVerifiedSessionUserId(client, input.userId);
+
   const fileError = validateDocumentFileForUpload(
     input.file,
     input.existingCount,
@@ -219,7 +343,7 @@ export async function uploadAndSaveDocument(input: {
   }
 
   const documentId = crypto.randomUUID();
-  const storagePath = buildUserDocumentPath(input.userId, documentId, input.file.name);
+  const storagePath = buildUserDocumentPath(verifiedUserId, documentId, input.file.name);
 
   const { error: uploadError } = await client.storage
     .from(PRIVATE_DOCUMENT_BUCKET)
@@ -229,7 +353,9 @@ export async function uploadAndSaveDocument(input: {
     });
 
   if (uploadError) {
-    throw new Error(toSafeDocumentError(uploadError, 'Failed to upload document file to private storage.'));
+    throw new Error(
+      toSafeDocumentError(uploadError, 'Failed to upload document file to private storage.')
+    );
   }
 
   const memberIdValue =
@@ -241,7 +367,7 @@ export async function uploadAndSaveDocument(input: {
     .from('documents')
     .insert({
       id: documentId,
-      user_id: input.userId,
+      user_id: verifiedUserId,
       member_id: memberIdValue,
       title: sanitizePlainText(input.values.title),
       document_type: input.values.documentType,
@@ -257,8 +383,12 @@ export async function uploadAndSaveDocument(input: {
     .single();
 
   if (insertError || !data) {
-    // Clean up orphaned storage file if metadata insert fails
-    await client.storage.from(PRIVATE_DOCUMENT_BUCKET).remove([storagePath]);
+    // Roll back uploaded storage object so failed metadata inserts do not leave orphaned files
+    try {
+      await client.storage.from(PRIVATE_DOCUMENT_BUCKET).remove([storagePath]);
+    } catch {
+      // Preserve primary database error message
+    }
     throw new Error(toSafeDocumentError(insertError, 'Failed to save document metadata.'));
   }
 
@@ -275,6 +405,8 @@ export async function updateDocumentMetadata(input: {
   if (!client) {
     throw new Error('Supabase configuration is missing.');
   }
+
+  const verifiedUserId = await requireVerifiedSessionUserId(client, input.userId);
 
   const memberIdValue =
     input.values.memberId && input.values.memberId !== 'all' && input.values.memberId !== 'self'
@@ -293,7 +425,7 @@ export async function updateDocumentMetadata(input: {
       verification_status: input.values.verificationStatus,
     })
     .eq('id', input.documentId)
-    .eq('user_id', input.userId)
+    .eq('user_id', verifiedUserId)
     .select('*')
     .single();
 
@@ -307,20 +439,30 @@ export async function updateDocumentMetadata(input: {
 export async function createSignedDocumentUrl(
   userId: string,
   document: Pick<DocumentRow, 'user_id' | 'storage_path'>,
-  expiresInSeconds = 60
+  expiresInSeconds = 60,
+  options?: { download?: boolean | string }
 ): Promise<string> {
   const client = getSupabaseClient();
   if (!client) {
     throw new Error('Supabase configuration is missing.');
   }
 
-  if (document.user_id !== userId || !document.storage_path.startsWith(`${userId}/`)) {
+  const verifiedUserId = await requireVerifiedSessionUserId(client, userId);
+
+  if (
+    document.user_id !== verifiedUserId ||
+    !document.storage_path.startsWith(`${verifiedUserId}/`)
+  ) {
     throw new Error('Unauthorized document access attempt blocked.');
   }
 
   const { data, error } = await client.storage
     .from(PRIVATE_DOCUMENT_BUCKET)
-    .createSignedUrl(document.storage_path, expiresInSeconds);
+    .createSignedUrl(
+      document.storage_path,
+      expiresInSeconds,
+      options?.download ? { download: options.download } : undefined
+    );
 
   if (error || !data?.signedUrl) {
     throw new Error(toSafeDocumentError(error, 'Unable to generate temporary document link.'));
@@ -338,7 +480,12 @@ export async function deleteDocumentRecord(
     throw new Error('Supabase configuration is missing.');
   }
 
-  if (document.user_id !== userId) {
+  const verifiedUserId = await requireVerifiedSessionUserId(client, userId);
+
+  if (
+    document.user_id !== verifiedUserId ||
+    !document.storage_path.startsWith(`${verifiedUserId}/`)
+  ) {
     throw new Error('Unauthorized document deletion blocked.');
   }
 
@@ -346,11 +493,19 @@ export async function deleteDocumentRecord(
     .from('documents')
     .delete()
     .eq('id', document.id)
-    .eq('user_id', userId);
+    .eq('user_id', verifiedUserId);
 
   if (dbError) {
     throw new Error(toSafeDocumentError(dbError, 'Unable to delete document record.'));
   }
 
-  await client.storage.from(PRIVATE_DOCUMENT_BUCKET).remove([document.storage_path]);
+  const { error: storageError } = await client.storage
+    .from(PRIVATE_DOCUMENT_BUCKET)
+    .remove([document.storage_path]);
+
+  if (storageError) {
+    throw new Error(
+      toSafeDocumentError(storageError, 'Document record deleted, but stored file cleanup failed.')
+    );
+  }
 }

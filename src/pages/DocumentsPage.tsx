@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  Download,
   Edit3,
   ExternalLink,
   FileSearch,
@@ -89,6 +90,7 @@ export function DocumentsPage() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
   const [fallbackSignedLink, setFallbackSignedLink] = useState<{
     title: string;
     url: string;
@@ -279,6 +281,27 @@ export function DocumentsPage() {
     }
   };
 
+  const handleDownloadDocument = async (doc: DocumentRow) => {
+    if (!user?.id) return;
+    setActionError(null);
+    setFallbackSignedLink(null);
+    setDownloadingDocId(doc.id);
+    try {
+      const signedUrl = await createSignedDocumentUrl(user.id, doc, 60, { download: true });
+      const link = document.createElement('a');
+      link.href = signedUrl;
+      link.rel = 'noopener noreferrer';
+      link.download = doc.storage_path.split('/').pop() ?? `${doc.title}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to download document.');
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
   const handleDeleteDocument = async (doc: DocumentRow) => {
     setActionError(null);
     setActionNotice(null);
@@ -305,6 +328,14 @@ export function DocumentsPage() {
         <Alert variant="warning">
           Supabase public keys are not configured in <code>.env.local</code>. Local OCR preview
           works, while private cloud upload and document search require Supabase configuration.
+        </Alert>
+      )}
+
+      {usageQuery.isError && (
+        <Alert variant="danger">
+          {usageQuery.error instanceof Error
+            ? usageQuery.error.message
+            : 'Unable to verify remote document storage state.'}
         </Alert>
       )}
 
@@ -706,6 +737,15 @@ export function DocumentsPage() {
                         >
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{openingDocId === doc.id ? 'Opening...' : 'View'}</span>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={downloadingDocId === doc.id}
+                          onClick={() => handleDownloadDocument(doc)}
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{downloadingDocId === doc.id ? 'Preparing...' : 'Download'}</span>
                         </Button>
                         <Button
                           variant="ghost"

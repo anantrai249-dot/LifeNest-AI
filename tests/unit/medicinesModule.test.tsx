@@ -259,4 +259,39 @@ describe('Phase 7 backend RPC & Edge Function security checks', () => {
     expect(refillFn).toContain('requireAuthenticatedUser(req)');
     expect(refillFn).toContain("rpc('refill_medicine_stock'");
   });
+
+  it('supports read-only medicine_catalog autocomplete and degrades gracefully if migration 0009 is absent', async () => {
+    vi.spyOn(supabaseService, 'isSupabaseReady').mockReturnValue(true);
+    vi.spyOn(familyService, 'listFamilyMembers').mockResolvedValue([]);
+    vi.spyOn(documentService, 'listDocumentSummaries').mockResolvedValue([]);
+    vi.spyOn(medicineService, 'listMedicines').mockResolvedValue([]);
+    vi.spyOn(medicineService, 'listMedicineLogs').mockResolvedValue([]);
+
+    const catalogSpy = vi.spyOn(medicineService, 'searchMedicineCatalog').mockResolvedValue([
+      {
+        id: 'cat-1',
+        medicine_name: 'Dolo 650 Tablet',
+        generic_name: 'Paracetamol',
+        salt_composition: 'Paracetamol (650mg)',
+        strength: '650 mg',
+        dosage_form: 'Tablet',
+        manufacturer_name: 'Micro Labs Ltd',
+        pack_size_label: 'strip of 15 tablets',
+      },
+    ]);
+
+    const user = userEvent.setup();
+    renderMedicinesPage();
+
+    await user.click(await screen.findByRole('button', { name: /Add Medicine/i }));
+    const medInput = screen.getByLabelText(/Medicine name/i);
+    await user.type(medInput, 'Dolo');
+
+    const suggestion = await screen.findByRole('option', { name: /Dolo 650 Tablet/i });
+    expect(catalogSpy).toHaveBeenCalled();
+    await user.click(suggestion);
+
+    expect(screen.getByLabelText(/Medicine name/i)).toHaveValue('Dolo 650 Tablet');
+    expect(screen.getByLabelText(/Strength/i)).toHaveValue('650 mg');
+  });
 });

@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 import { jsonResponse } from '../_shared/cors.ts';
+import { computeNextScheduledTimestamp, getZonedDateParts, resolveValidTimezone } from './schedule.ts';
 
 // Privacy-safe generic lock-screen message: never include medicine names or medical details.
 const GENERIC_PUSH_PAYLOAD = JSON.stringify({
@@ -9,39 +10,12 @@ const GENERIC_PUSH_PAYLOAD = JSON.stringify({
   url: '/reminders',
 });
 
-function computeNextScheduledTimestamp(
-  scheduledTime: string,
-  repeatDays: number[],
-  endDate: string | null,
-  fromDate: Date
-): string | null {
-  const [hoursStr, minutesStr] = scheduledTime.split(':');
-  const hours = Number(hoursStr) || 0;
-  const minutes = Number(minutesStr) || 0;
-
-  for (let offsetDays = 1; offsetDays <= 8; offsetDays++) {
-    const candidate = new Date(fromDate.getTime());
-    candidate.setUTCDate(candidate.getUTCDate() + offsetDays);
-    candidate.setUTCHours(hours, minutes, 0, 0);
-
-    const isoDate = candidate.toISOString().slice(0, 10);
-    if (endDate && isoDate > endDate) {
-      return null;
-    }
-    if (repeatDays.includes(candidate.getUTCDay())) {
-      return candidate.toISOString();
-    }
-  }
-
-  return null;
-}
-
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed.' }, 405);
   }
 
-  // Only allow scheduled Cron / trusted backend callers bearing the service-role or cron token
+  // Only allow scheduled Cron / trusted backend callers bearing the service-role token
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY');
@@ -69,15 +43,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const now = new Date();
   const nowIso = now.toISOString();
-  const todayDate = nowIso.slice(0, 10);
 
   const { data: dueReminders, error: queryError } = await adminClient
     .from('tablet_reminders')
-    .select('id, user_id, scheduled_time, repeat_days, start_date, end_date, next_run_at')
+    .select('id, user_id, scheduled_time, timezone, repeat_days, start_date, end_date, next_run_at')
     .eq('is_active', true)
     .not('next_run_at', 'is', null)
     .lte('next_run_at', nowIso)
-    .lte('start_date', todayDate)
     .limit(100);
 
   if (queryError) {
@@ -108,6 +80,38 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   for (const reminder of reminders) {
     const slotAt = reminder.next_run_at as string;
+    const timezone = resolveValidTimezone(reminder.timezone ?? 'UTC');
+    const slotLocalDate = getZonedDateParts(new Date(slotAt), timezone).dateStr;
+
+    // Respect start_date / end_date in the user's configured timezone
+    if (reminder.end_date && slotLocalDate > reminder.end_date) {
+      await adminClient
+        .from('tablet_reminders')
+        .update({ next_run_at: null, is_active: false })
+        .eq('id', reminder.id);
+      skippedCount++;
+      continue;
+    }
+
+    if (slotLocalDate < reminder.start_date) {
+      const rescheduledAt = computeNextScheduledTimestamp(
+        {
+          scheduledTime: reminder.scheduled_time,
+          timezone,
+          repeatDays: reminder.repeat_days,
+          startDate: reminder.start_date,
+          endDate: reminder.end_date,
+          slotAt,
+        },
+        now
+      );
+      await adminClient
+        .from('tablet_reminders')
+        .update({ next_run_at: rescheduledAt, is_active: rescheduledAt !== null })
+        .eq('id', reminder.id);
+      skippedCount++;
+      continue;
+    }
 
     // Duplicate notification prevention via UNIQUE (reminder_id, scheduled_at)
     const { data: eventRow, error: eventInsertError } = await adminClient
@@ -143,7 +147,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       } catch (err: unknown) {
         const statusCode =
           err && typeof err === 'object' && 'statusCode' in err ? Number(err.statusCode) : 0;
-        if (statusCode === 404 || statusCode === 410) {
+        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
           await adminClient
             .from('push_subscriptions')
             .update({ is_active: false })
@@ -158,10 +162,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .eq('id', eventRow.id);
 
     const nextRunAt = computeNextScheduledTimestamp(
-      reminder.scheduled_time,
-      reminder.repeat_days,
-      reminder.end_date,
-      new Date(slotAt)
+      {
+        scheduledTime: reminder.scheduled_time,
+        timezone,
+        repeatDays: reminder.repeat_days,
+        startDate: reminder.start_date,
+        endDate: reminder.end_date,
+        slotAt,
+      },
+      now
     );
 
     await adminClient
@@ -177,5 +186,5 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  return jsonResponse({ processed: (dueReminders ?? []).length, sentCount, skippedCount }, 200);
+  return jsonResponse({ processed: reminders.length, sentCount, skippedCount }, 200);
 });

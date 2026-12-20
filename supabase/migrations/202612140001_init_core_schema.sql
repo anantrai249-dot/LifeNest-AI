@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+DROP TRIGGER IF EXISTS set_profiles_updated_at ON public.profiles;
 CREATE TRIGGER set_profiles_updated_at
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS public.family_members (
 CREATE INDEX IF NOT EXISTS family_members_user_id_idx
   ON public.family_members (user_id, created_at DESC);
 
+DROP TRIGGER IF EXISTS set_family_members_updated_at ON public.family_members;
 CREATE TRIGGER set_family_members_updated_at
   BEFORE UPDATE ON public.family_members
   FOR EACH ROW
@@ -106,6 +108,7 @@ CREATE INDEX IF NOT EXISTS documents_user_type_date_idx
 CREATE INDEX IF NOT EXISTS documents_search_vector_gin_idx
   ON public.documents USING GIN (search_vector);
 
+DROP TRIGGER IF EXISTS set_documents_updated_at ON public.documents;
 CREATE TRIGGER set_documents_updated_at
   BEFORE UPDATE ON public.documents
   FOR EACH ROW
@@ -145,6 +148,7 @@ CREATE TABLE IF NOT EXISTS public.medicines (
 CREATE INDEX IF NOT EXISTS medicines_user_active_idx
   ON public.medicines (user_id, is_active, created_at DESC);
 
+DROP TRIGGER IF EXISTS set_medicines_updated_at ON public.medicines;
 CREATE TRIGGER set_medicines_updated_at
   BEFORE UPDATE ON public.medicines
   FOR EACH ROW
@@ -185,6 +189,7 @@ CREATE INDEX IF NOT EXISTS tablet_reminders_due_dispatch_idx
   ON public.tablet_reminders (is_active, next_run_at)
   WHERE is_active = true;
 
+DROP TRIGGER IF EXISTS set_tablet_reminders_updated_at ON public.tablet_reminders;
 CREATE TRIGGER set_tablet_reminders_updated_at
   BEFORE UPDATE ON public.tablet_reminders
   FOR EACH ROW
@@ -250,6 +255,7 @@ CREATE TABLE IF NOT EXISTS public.health_checkups (
 CREATE INDEX IF NOT EXISTS health_checkups_user_appointment_idx
   ON public.health_checkups (user_id, status, appointment_at ASC);
 
+DROP TRIGGER IF EXISTS set_health_checkups_updated_at ON public.health_checkups;
 CREATE TRIGGER set_health_checkups_updated_at
   BEFORE UPDATE ON public.health_checkups
   FOR EACH ROW
@@ -282,6 +288,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS diet_preferences_user_self_unique_idx
   ON public.diet_preferences (user_id)
   WHERE member_id IS NULL;
 
+DROP TRIGGER IF EXISTS set_diet_preferences_updated_at ON public.diet_preferences;
 CREATE TRIGGER set_diet_preferences_updated_at
   BEFORE UPDATE ON public.diet_preferences
   FOR EACH ROW
@@ -319,6 +326,7 @@ CREATE TABLE IF NOT EXISTS public.conversations (
 CREATE INDEX IF NOT EXISTS conversations_user_updated_idx
   ON public.conversations (user_id, updated_at DESC);
 
+DROP TRIGGER IF EXISTS set_conversations_updated_at ON public.conversations;
 CREATE TRIGGER set_conversations_updated_at
   BEFORE UPDATE ON public.conversations
   FOR EACH ROW
@@ -365,6 +373,7 @@ CREATE TABLE IF NOT EXISTS public.ai_usage (
   CONSTRAINT ai_usage_user_date_unique UNIQUE (user_id, request_date)
 );
 
+DROP TRIGGER IF EXISTS set_ai_usage_updated_at ON public.ai_usage;
 CREATE TRIGGER set_ai_usage_updated_at
   BEFORE UPDATE ON public.ai_usage
   FOR EACH ROW

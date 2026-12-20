@@ -81,4 +81,18 @@ describe('Phase 2 database schema & RLS security verification', () => {
 
     expect(() => buildUserDocumentPath('not-a-uuid', docId, 'rx.pdf')).toThrow();
   });
+
+  it('configures medicine_catalog as read-only for authenticated users with autocomplete and FTS indexes', () => {
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS public\.medicine_catalog\b/i);
+    expect(sql).toMatch(/ALTER TABLE public\.medicine_catalog ENABLE ROW LEVEL SECURITY;/i);
+    expect(sql).toMatch(/REVOKE ALL ON TABLE public\.medicine_catalog FROM anon, PUBLIC;/i);
+    expect(sql).toMatch(/GRANT SELECT ON TABLE public\.medicine_catalog TO authenticated;/i);
+    expect(sql).toMatch(
+      /CREATE POLICY medicine_catalog_select_authenticated ON public\.medicine_catalog\s+FOR SELECT TO authenticated\s+USING \(\(SELECT auth\.uid\(\)\) IS NOT NULL\);/i
+    );
+    expect(sql).not.toMatch(/CREATE POLICY .* ON public\.medicine_catalog\s+FOR (INSERT|UPDATE|DELETE)/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS medicine_catalog_normalized_prefix_idx/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS medicine_catalog_name_trgm_idx/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS medicine_catalog_search_vector_gin_idx/i);
+  });
 });

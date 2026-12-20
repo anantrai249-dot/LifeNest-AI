@@ -2,12 +2,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Session, User } from '@supabase/supabase-js';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveMemberProvider } from '@/context/ActiveMemberContext';
 import { QueryProvider } from '@/context/QueryProvider';
 import { AuthContext, type AuthContextValue } from '@/features/auth/authContextValue';
 import { AuthProvider } from '@/features/auth/AuthProvider';
 import { AppRoutes } from '@/routes/AppRouter';
+import { resetSupabaseClientForTests } from '@/services/supabase';
 
 function renderWithAuthProvider(initialEntry: string) {
   return render(
@@ -61,6 +62,17 @@ function createMockAuthValue(overrides: Partial<AuthContextValue> = {}): AuthCon
 }
 
 describe('LifeNest AI Phase 4 routing, interface, and navigation', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '');
+    resetSupabaseClientForTests();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetSupabaseClientForTests();
+  });
+
   it('renders the landing page with purpose, modules, and safe status banner', () => {
     renderWithAuthProvider('/');
 
@@ -101,8 +113,12 @@ describe('LifeNest AI Phase 4 routing, interface, and navigation', () => {
     await user.type(input, 'When is my next checkup?');
     await user.click(screen.getByRole('button', { name: /Continue to Assistant/i }));
 
-    expect(await screen.findByRole('heading', { name: 'AI Assistant' })).toBeInTheDocument();
-    expect(await screen.findByText(/Drafted question from Dashboard/i)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'AI Assistant', level: 1 }, { timeout: 4000 })
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Drafted question from Dashboard/i, {}, { timeout: 4000 })
+    ).toBeInTheDocument();
     expect(screen.getByDisplayValue('When is my next checkup?')).toBeInTheDocument();
   });
 

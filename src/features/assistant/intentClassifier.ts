@@ -59,9 +59,10 @@ export function classifyAssistantIntent(rawQuestion: string): AssistantIntent {
   }
 
   if (
-    /\b(how many tablets|tablets remaining|medicine stock|low stock|expiring|expired|my medicines)\b/.test(
+    /\b(how many tablets|tablets remaining|tablets are available|medicine stock|low stock|in stock|currently in stock|expiring|expired|my medicines)\b/.test(
       q
-    )
+    ) ||
+    /\b(which|what|show|list)\s+(medicines|tablets|drugs)\b/.test(q)
   ) {
     return 'medicine_query';
   }

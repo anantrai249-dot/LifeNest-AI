@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2, Edit3, History, PackagePlus, Pill, Plus, Trash2 } from 'lucide-react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { Breadcrumbs } from '@/components/common/Breadcrumbs';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -22,7 +22,10 @@ import {
   refillStockSchema,
   type MedicineFormValues,
 } from '@/features/medicines/medicineSchemas';
-import type { MedicineRow } from '@/features/medicines/medicineService';
+import type {
+  MedicineCatalogSuggestion,
+  MedicineRow,
+} from '@/features/medicines/medicineService';
 import {
   estimateDailyTabletsFromDosage,
   estimateRemainingSupplyDays,
@@ -33,6 +36,7 @@ import {
   useConsumeTablet,
   useCreateMedicine,
   useDeleteMedicine,
+  useMedicineCatalogSearch,
   useMedicineLogs,
   useMedicines,
   useRefillMedicine,
@@ -67,6 +71,7 @@ export function MedicinesPage() {
   const [refillQtyInput, setRefillQtyInput] = useState('10');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [catalogDropdownOpen, setCatalogDropdownOpen] = useState(false);
 
   const members = useMemo(() => membersQuery.data ?? [], [membersQuery.data]);
   const prescriptions = useMemo(() => docsQuery.data ?? [], [docsQuery.data]);
@@ -128,12 +133,30 @@ export function MedicinesPage() {
     },
   });
 
+  const watchedMedicineName = useWatch({
+    control: form.control,
+    name: 'medicineName',
+  });
+  const catalogQuery = useMedicineCatalogSearch(
+    showForm && catalogDropdownOpen ? (watchedMedicineName ?? '') : ''
+  );
+  const catalogSuggestions = useMemo(() => catalogQuery.data ?? [], [catalogQuery.data]);
+
+  const handleSelectCatalogSuggestion = (item: MedicineCatalogSuggestion) => {
+    form.setValue('medicineName', item.medicine_name, { shouldDirty: true, shouldValidate: true });
+    if (item.strength && !form.getValues('strength').trim()) {
+      form.setValue('strength', item.strength, { shouldDirty: true, shouldValidate: true });
+    }
+    setCatalogDropdownOpen(false);
+  };
+
   const openAddForm = () => {
     const defaultMember =
       selectedMemberId !== 'all' && selectedMemberId !== 'self' ? selectedMemberId : '';
     setEditingMedicine(null);
     setActionError(null);
     setActionNotice(null);
+    setCatalogDropdownOpen(true);
     form.reset({
       medicineName: '',
       strength: '',
@@ -154,6 +177,7 @@ export function MedicinesPage() {
     setEditingMedicine(med);
     setActionError(null);
     setActionNotice(null);
+    setCatalogDropdownOpen(false);
     form.reset({
       medicineName: med.medicine_name,
       strength: med.strength ?? '',
@@ -285,14 +309,48 @@ export function MedicinesPage() {
           <CardContent>
             <form onSubmit={handleSaveMedicine} className="space-y-4" noValidate>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
+                <div className="relative space-y-1.5">
                   <Label htmlFor="med-name">Medicine name</Label>
                   <Input
                     id="med-name"
-                    placeholder="e.g., Metformin"
+                    placeholder="e.g., Metformin or Dolo 650"
+                    autoComplete="off"
                     hasError={Boolean(form.formState.errors.medicineName)}
-                    {...form.register('medicineName')}
+                    {...form.register('medicineName', {
+                      onChange: () => setCatalogDropdownOpen(true),
+                    })}
                   />
+                  {catalogDropdownOpen && catalogSuggestions.length > 0 && (
+                    <div
+                      role="listbox"
+                      aria-label="Medicine catalog suggestions"
+                      className="z-20 max-h-56 w-full overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-soft)]"
+                    >
+                      {catalogSuggestions.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onClick={() => handleSelectCatalogSuggestion(item)}
+                          className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--color-secondary)]"
+                        >
+                          <span className="font-semibold text-[var(--color-text-primary)]">
+                            {item.medicine_name}
+                            {item.strength ? ` · ${item.strength}` : ''}
+                            {item.dosage_form ? ` (${item.dosage_form})` : ''}
+                          </span>
+                          {(item.generic_name || item.salt_composition || item.manufacturer_name) && (
+                            <span className="text-[var(--color-text-secondary)]">
+                              {[item.salt_composition || item.generic_name, item.manufacturer_name]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {form.formState.errors.medicineName && (
                     <p className="text-xs text-[var(--color-danger)]">
                       {form.formState.errors.medicineName.message}

@@ -8,6 +8,7 @@ import {
   listMedicines,
   recordAtomicTabletConsumption,
   refillAtomicMedicineStock,
+  searchMedicineCatalog,
   updateMedicine,
 } from '@/features/medicines/medicineService';
 import { isSupabaseReady } from '@/services/supabase';
@@ -32,6 +33,19 @@ export function useMedicineLogs(limit = 25) {
     queryKey: ['medicine-logs', userId, limit],
     queryFn: () => listMedicineLogs(userId!, limit),
     enabled: Boolean(userId && isSupabaseReady()),
+  });
+}
+
+export function useMedicineCatalogSearch(searchTerm: string) {
+  const { user } = useAuth();
+  const normalizedTerm = searchTerm.trim().toLowerCase();
+
+  return useQuery({
+    queryKey: ['medicine-catalog-search', normalizedTerm],
+    queryFn: () => searchMedicineCatalog(normalizedTerm, 8),
+    enabled: Boolean(user?.id && isSupabaseReady() && normalizedTerm.length >= 2),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 }
 

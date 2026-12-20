@@ -20,6 +20,12 @@ dist-ssr/
 coverage/
 playwright-report/
 test-results/
+playwright/.auth/
+.auth/
+*.auth.json
+
+# Supabase CLI temporary state
+supabase/.temp/
 
 # Logs
 logs/

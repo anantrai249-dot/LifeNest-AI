@@ -20,6 +20,14 @@ export type MedicineLogStatus = 'taken' | 'skipped';
 export type CheckupStatus = 'upcoming' | 'completed' | 'cancelled';
 export type MessageRole = 'user' | 'assistant' | 'system';
 export type NotificationDeliveryStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+export type CatalogMedicineType =
+  | 'allopathy'
+  | 'ayurveda'
+  | 'homeopathy'
+  | 'unani'
+  | 'siddha'
+  | 'supplement'
+  | 'other';
 
 export interface Database {
   public: {
@@ -522,6 +530,79 @@ export interface Database {
           delivery_status?: NotificationDeliveryStatus;
           attempt_count?: number;
           created_at?: string;
+        };
+        Relationships: [];
+      };
+      medicine_catalog: {
+        Row: {
+          id: string;
+          medicine_name: string;
+          normalized_name: string;
+          generic_name: string | null;
+          salt_composition: string | null;
+          short_composition1: string | null;
+          short_composition2: string | null;
+          strength: string | null;
+          dosage_form: string | null;
+          pack_size_label: string | null;
+          manufacturer_name: string | null;
+          therapeutic_class: string | null;
+          medicine_type: CatalogMedicineType;
+          price_inr: number | null;
+          is_discontinued: boolean;
+          is_prescription_required: boolean;
+          aliases: string[];
+          source_name: string;
+          external_source_id: string | null;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          medicine_name: string;
+          generic_name?: string | null;
+          salt_composition?: string | null;
+          short_composition1?: string | null;
+          short_composition2?: string | null;
+          strength?: string | null;
+          dosage_form?: string | null;
+          pack_size_label?: string | null;
+          manufacturer_name?: string | null;
+          therapeutic_class?: string | null;
+          medicine_type?: CatalogMedicineType;
+          price_inr?: number | null;
+          is_discontinued?: boolean;
+          is_prescription_required?: boolean;
+          aliases?: string[];
+          source_name?: string;
+          external_source_id?: string | null;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          medicine_name?: string;
+          generic_name?: string | null;
+          salt_composition?: string | null;
+          short_composition1?: string | null;
+          short_composition2?: string | null;
+          strength?: string | null;
+          dosage_form?: string | null;
+          pack_size_label?: string | null;
+          manufacturer_name?: string | null;
+          therapeutic_class?: string | null;
+          medicine_type?: CatalogMedicineType;
+          price_inr?: number | null;
+          is_discontinued?: boolean;
+          is_prescription_required?: boolean;
+          aliases?: string[];
+          source_name?: string;
+          external_source_id?: string | null;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
         };
         Relationships: [];
       };

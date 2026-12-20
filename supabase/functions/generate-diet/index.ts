@@ -1,9 +1,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { finalizeAiQuota, reserveAiQuota } from '../_shared/aiQuota.ts';
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
 import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
+import { callGeminiApi, stripMarkdownJsonFences } from '../_shared/gemini.ts';
 
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const USDA_TIMEOUT_MS = 6_000;
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -20,11 +21,31 @@ function cleanText(value: unknown, maxLength: number): string {
 }
 
 async function fetchUsdaHighlights(queryTerm: string, apiKey: string | undefined) {
-  if (!apiKey || !queryTerm) return [];
+  if (!apiKey || !queryTerm) {
+    return { items: [], httpStatus: null as number | null };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), USDA_TIMEOUT_MS);
   try {
-    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(queryTerm)}&pageSize=3`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
+    const url = 'https://api.nal.usda.gov/fdc/v1/foods/search';
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Api-Key': apiKey,
+      },
+      body: JSON.stringify({
+        query: queryTerm,
+        pageSize: 3,
+        dataType: ['Foundation', 'SR Legacy'],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn('USDA API returned non-OK status', { status: res.status });
+      return { items: [], httpStatus: res.status };
+    }
     const json = (await res.json()) as {
       foods?: Array<{
         description?: string;
@@ -32,7 +53,7 @@ async function fetchUsdaHighlights(queryTerm: string, apiKey: string | undefined
       }>;
     };
 
-    return (json.foods ?? []).slice(0, 3).map((food) => ({
+    const items = (json.foods ?? []).slice(0, 3).map((food) => ({
       name: food.description ?? 'Food item',
       nutrients: (food.foodNutrients ?? []).slice(0, 4).map((n) => ({
         name: n.nutrientName ?? '',
@@ -40,8 +61,12 @@ async function fetchUsdaHighlights(queryTerm: string, apiKey: string | undefined
         unit: n.unitName ?? '',
       })),
     }));
+
+    return { items, httpStatus: res.status };
   } catch {
-    return [];
+    return { items: [], httpStatus: null as number | null };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -91,6 +116,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
+  const geminiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!geminiKey) {
+    return jsonResponse({ error: 'Gemini AI service is not configured.' }, 503);
+  }
+
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceRoleKey) {
+    return jsonResponse({ error: 'AI quota reservation service is not configured.' }, 500);
+  }
+
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
   const authHeader = req.headers.get('Authorization') ?? '';
 
@@ -99,124 +134,137 @@ Deno.serve(async (req: Request): Promise<Response> => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // Enforce daily per-account and global AI quota
-  const { data: quotaRows, error: quotaError } = await userClient.rpc(
-    'check_and_consume_ai_quota',
-    { p_daily_limit: 5, p_global_daily_limit: 250, p_increment: true }
-  );
+  const adminClient = createClient(authResult.supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 
-  if (quotaError || !Array.isArray(quotaRows) || quotaRows.length === 0) {
-    return jsonResponse({ error: 'Unable to verify AI quota.' }, 500);
+  // 1. Atomically reserve 1 quota slot (and check persistent failure burst limit) BEFORE calling Gemini
+  const reserved = await reserveAiQuota(adminClient, authResult.user.id);
+  if ('errorResponse' in reserved) {
+    return reserved.errorResponse;
   }
 
-  const quota = quotaRows[0];
-  if (!quota.allowed) {
-    return jsonResponse(
-      {
-        error: `Daily AI limit (${quota.account_limit}/day) reached. Try again tomorrow.`,
-        quota,
-      },
-      429
-    );
-  }
-
-  const geminiKey = Deno.env.get('GEMINI_API_KEY');
-  if (!geminiKey) {
-    return jsonResponse({ error: 'Gemini AI service is not configured.' }, 503);
-  }
-
-  const usdaKey = Deno.env.get('USDA_API_KEY');
-  const dietaryPreference = cleanText(body.dietaryPreference, 120) || 'Balanced';
-  const userGoal = cleanText(body.userGoal, 300);
-  const budget = cleanText(body.budget, 120);
-  const allergies = Array.isArray(body.allergies)
-    ? body.allergies.map((a) => cleanText(a, 60)).filter(Boolean)
-    : [];
-  const dislikedFoods = Array.isArray(body.dislikedFoods)
-    ? body.dislikedFoods.map((d) => cleanText(d, 60)).filter(Boolean)
-    : [];
-
-  const usdaHighlights = await fetchUsdaHighlights(
-    dietaryPreference === 'Vegetarian' ? 'lentils oats spinach' : 'oats chicken salmon',
-    usdaKey
-  );
-
-  const systemInstruction = [
-    'You are a careful nutrition planning assistant for LifeNest AI.',
-    'STRICT RULES:',
-    '1. Never diagnose medical conditions or prescribe therapeutic/clinical diets.',
-    '2. Always prioritize doctor-prescribed restrictions and allergies above all user preferences.',
-    '3. Keep suggestions practical, budget-aware, and easy to follow.',
-    '4. Clearly state limitations and recommend professional doctor/dietitian review for medical dietary needs.',
-    '5. Respond strictly in JSON with keys: title (string), summary (string), meals (array of { slot, suggestion, notes }), disclaimer (string).',
-  ].join('\n');
-
-  // Never include personal identifiers (name, email, DOB) in the external AI prompt
-  const sanitizedPrompt = {
-    mode,
-    dietaryPreference,
-    allergies,
-    dislikedFoods,
-    userGoal,
-    doctorRestrictions,
-    budget,
-    userRequest,
-    usdaReference: usdaHighlights,
-  };
-
-  let generatedPlan: Record<string, unknown>;
+  let settled = false;
   try {
-    const geminiRes = await fetch(`${GEMINI_ENDPOINT}?key=${encodeURIComponent(geminiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: JSON.stringify(sanitizedPrompt) }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.4,
-        },
-      }),
+    const usdaKey = Deno.env.get('USDA_API_KEY');
+    const dietaryPreference = cleanText(body.dietaryPreference, 120) || 'Balanced';
+    const userGoal = cleanText(body.userGoal, 300);
+    const budget = cleanText(body.budget, 120);
+    const allergies = Array.isArray(body.allergies)
+      ? body.allergies.map((a) => cleanText(a, 60)).filter(Boolean)
+      : [];
+    const dislikedFoods = Array.isArray(body.dislikedFoods)
+      ? body.dislikedFoods.map((d) => cleanText(d, 60)).filter(Boolean)
+      : [];
+
+    const usdaResult = await fetchUsdaHighlights(
+      dietaryPreference === 'Vegetarian' ? 'lentils' : 'oats',
+      usdaKey
+    );
+
+    const systemInstruction = [
+      'You are a careful nutrition planning assistant for LifeNest AI.',
+      'STRICT RULES:',
+      '1. Never diagnose medical conditions or prescribe therapeutic/clinical diets.',
+      '2. Always prioritize doctor-prescribed restrictions and allergies above all user preferences.',
+      '3. Keep suggestions practical, budget-aware, and easy to follow.',
+      '4. Clearly state limitations and recommend professional doctor/dietitian review for medical dietary needs.',
+      '5. Never fabricate nutritional values or claim USDA verification unless exact food data appears in usdaReference. When usdaReference is empty, provide qualitative meal suggestions only.',
+      '6. Respond strictly in JSON with keys: title (string), summary (string), meals (array of { slot, suggestion, notes }), disclaimer (string).',
+    ].join('\n');
+
+    // Never include personal identifiers (name, email, DOB) in the external AI prompt
+    const sanitizedPrompt = {
+      mode,
+      dietaryPreference,
+      allergies,
+      dislikedFoods,
+      userGoal,
+      doctorRestrictions,
+      budget,
+      userRequest,
+      usdaReference: usdaResult.items,
+    };
+
+    // 2. Call Gemini API cleanly
+    const geminiResult = await callGeminiApi({
+      apiKey: geminiKey,
+      model: Deno.env.get('GEMINI_MODEL'),
+      systemInstruction,
+      userPrompt: JSON.stringify(sanitizedPrompt),
+      responseMimeType: 'application/json',
     });
 
-    if (!geminiRes.ok) {
-      return jsonResponse({ error: 'AI diet generation service is temporarily unavailable.' }, 502);
+    if (!geminiResult.ok) {
+      await finalizeAiQuota(adminClient, authResult.user.id, reserved.reservationId, false);
+      settled = true;
+      return geminiResult.errorResponse;
     }
 
-    const geminiJson = (await geminiRes.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    let generatedPlan: Record<string, unknown>;
+    try {
+      const cleanedJson = stripMarkdownJsonFences(geminiResult.text);
+      const parsed = JSON.parse(cleanedJson) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Unexpected diet plan format');
+      }
+      generatedPlan = parsed as Record<string, unknown>;
+    } catch {
+      await finalizeAiQuota(adminClient, authResult.user.id, reserved.reservationId, false);
+      settled = true;
+      return jsonResponse({ error: 'Unable to parse AI diet response.' }, 502);
+    }
+
+    // 3. Idempotently commit 1 quota unit ONLY after upstream generation & JSON validation succeed
+    const committed = await finalizeAiQuota(
+      adminClient,
+      authResult.user.id,
+      reserved.reservationId,
+      true
+    );
+    settled = true;
+    if ('errorResponse' in committed) {
+      return committed.errorResponse;
+    }
+
+    const memberId =
+      typeof body.memberId === 'string' && body.memberId.length > 0 ? body.memberId : null;
+
+    const usdaVerified = usdaResult.items.length > 0;
+    const nutritionSummary = {
+      mode,
+      geminiGenerated: true,
+      usdaSourceUsed: usdaVerified,
+      usdaHttpStatus: usdaResult.httpStatus,
+      nutritionSourceLabel: usdaVerified
+        ? 'Gemini AI Meal Suggestions + USDA FoodData Central Reference'
+        : 'Gemini AI Meal Suggestions (USDA Nutrition Reference Unavailable)',
+      usdaItems: usdaResult.items,
     };
-    const rawText = geminiJson.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
-    generatedPlan = JSON.parse(rawText) as Record<string, unknown>;
-  } catch {
-    return jsonResponse({ error: 'Unable to parse AI diet response.' }, 502);
+
+    const { data: savedPlan, error: saveError } = await userClient
+      .from('diet_plans')
+      .insert({
+        user_id: authResult.user.id,
+        member_id: memberId,
+        user_request: userRequest,
+        meal_plan: generatedPlan,
+        nutrition_summary: nutritionSummary,
+        source_document_ids: [],
+      })
+      .select('*')
+      .single();
+
+    if (saveError || !savedPlan) {
+      return jsonResponse({ error: 'Generated plan could not be saved.' }, 500);
+    }
+
+    return jsonResponse({ plan: savedPlan, quota: committed.quota }, 200);
+  } finally {
+    if (!settled) {
+      await finalizeAiQuota(adminClient, authResult.user.id, reserved.reservationId, false).catch(
+        () => {}
+      );
+    }
   }
-
-  const memberId =
-    typeof body.memberId === 'string' && body.memberId.length > 0 ? body.memberId : null;
-
-  const nutritionSummary = {
-    mode,
-    usdaSourceUsed: usdaHighlights.length > 0,
-    usdaItems: usdaHighlights,
-  };
-
-  const { data: savedPlan, error: saveError } = await userClient
-    .from('diet_plans')
-    .insert({
-      user_id: authResult.user.id,
-      member_id: memberId,
-      user_request: userRequest,
-      meal_plan: generatedPlan,
-      nutrition_summary: nutritionSummary,
-      source_document_ids: [],
-    })
-    .select('*')
-    .single();
-
-  if (saveError || !savedPlan) {
-    return jsonResponse({ error: 'Generated plan could not be saved.' }, 500);
-  }
-
-  return jsonResponse({ plan: savedPlan, quota }, 200);
 });

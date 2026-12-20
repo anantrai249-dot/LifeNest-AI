@@ -1,9 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { finalizeAiQuota, reserveAiQuota } from '../_shared/aiQuota.ts';
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
 import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
-
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+import { callGeminiApi } from '../_shared/gemini.ts';
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -46,34 +45,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'A question is required.' }, 400);
   }
 
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
-  const authHeader = req.headers.get('Authorization') ?? '';
-
-  const userClient = createClient(authResult.supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const { data: quotaRows, error: quotaError } = await userClient.rpc(
-    'check_and_consume_ai_quota',
-    { p_daily_limit: 5, p_global_daily_limit: 250, p_increment: true }
-  );
-
-  if (quotaError || !Array.isArray(quotaRows) || quotaRows.length === 0) {
-    return jsonResponse({ error: 'Unable to verify AI quota.' }, 500);
-  }
-
-  const quota = quotaRows[0];
-  if (!quota.allowed) {
-    return jsonResponse(
-      {
-        error: `Daily AI request limit (${quota.account_limit}/day) reached. Local record queries and document search remain available.`,
-        quota,
-      },
-      429
-    );
-  }
-
   const geminiKey = Deno.env.get('GEMINI_API_KEY');
   if (!geminiKey) {
     return jsonResponse(
@@ -83,6 +54,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
       },
       503
     );
+  }
+
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceRoleKey) {
+    return jsonResponse({ error: 'AI quota reservation service is not configured.' }, 500);
+  }
+
+  const adminClient = createClient(authResult.supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // 1. Atomically reserve 1 quota slot (and check persistent failure burst limit) BEFORE calling Gemini
+  const reserved = await reserveAiQuota(adminClient, authResult.user.id);
+  if ('errorResponse' in reserved) {
+    return reserved.errorResponse;
   }
 
   const systemInstruction = [
@@ -99,30 +85,40 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ? `User question: ${question}\n\nNon-identifiable context: ${safeContext}`
     : `User question: ${question}`;
 
+  let settled = false;
   try {
-    const geminiRes = await fetch(`${GEMINI_ENDPOINT}?key=${encodeURIComponent(geminiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-        generationConfig: { temperature: 0.3 },
-      }),
+    // 2. Call Gemini API with active free-tier model, x-goog-api-key header, and 15s timeout
+    const geminiResult = await callGeminiApi({
+      apiKey: geminiKey,
+      model: Deno.env.get('GEMINI_MODEL'),
+      systemInstruction,
+      userPrompt: promptText,
     });
 
-    if (!geminiRes.ok) {
-      return jsonResponse({ error: 'Gemini AI service is temporarily unavailable.' }, 502);
+    if (!geminiResult.ok) {
+      await finalizeAiQuota(adminClient, authResult.user.id, reserved.reservationId, false);
+      settled = true;
+      return geminiResult.errorResponse;
     }
 
-    const geminiJson = (await geminiRes.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const answer =
-      geminiJson.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      'I could not generate a response right now. Please try rephrasing your question.';
+    // 3. Idempotently commit the reserved quota unit after upstream success
+    const committed = await finalizeAiQuota(
+      adminClient,
+      authResult.user.id,
+      reserved.reservationId,
+      true
+    );
+    settled = true;
+    if ('errorResponse' in committed) {
+      return committed.errorResponse;
+    }
 
-    return jsonResponse({ answer, quota }, 200);
-  } catch {
-    return jsonResponse({ error: 'Unable to reach Gemini AI service.' }, 502);
+    return jsonResponse({ answer: geminiResult.text, quota: committed.quota }, 200);
+  } finally {
+    if (!settled) {
+      await finalizeAiQuota(adminClient, authResult.user.id, reserved.reservationId, false).catch(
+        () => {}
+      );
+    }
   }
 });

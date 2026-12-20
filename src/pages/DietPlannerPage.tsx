@@ -40,6 +40,51 @@ interface MealItem {
   notes?: string;
 }
 
+interface UsdaNutritionItem {
+  name: string;
+  nutrients: Array<{ name: string; value: number; unit: string }>;
+}
+
+function parseNutritionSummary(summary: Json): {
+  usdaSourceUsed: boolean;
+  nutritionSourceLabel: string;
+  usdaItems: UsdaNutritionItem[];
+} {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    return {
+      usdaSourceUsed: false,
+      nutritionSourceLabel: 'Gemini AI Meal Suggestions (USDA Nutrition Reference Unavailable)',
+      usdaItems: [],
+    };
+  }
+  const rec = summary as Record<string, Json | undefined>;
+  const usdaSourceUsed = rec.usdaSourceUsed === true;
+  const label =
+    typeof rec.nutritionSourceLabel === 'string' && rec.nutritionSourceLabel.length > 0
+      ? rec.nutritionSourceLabel
+      : usdaSourceUsed
+        ? 'Gemini AI Meal Suggestions + USDA FoodData Central Reference'
+        : 'Gemini AI Meal Suggestions (USDA Nutrition Reference Unavailable)';
+
+  const rawItems = Array.isArray(rec.usdaItems) ? rec.usdaItems : [];
+  const usdaItems: UsdaNutritionItem[] = rawItems
+    .filter((item): item is Record<string, Json | undefined> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((item) => ({
+      name: typeof item.name === 'string' ? item.name : 'USDA Food Entry',
+      nutrients: Array.isArray(item.nutrients)
+        ? item.nutrients
+            .filter((n): n is Record<string, Json | undefined> => Boolean(n && typeof n === 'object' && !Array.isArray(n)))
+            .map((n) => ({
+              name: typeof n.name === 'string' ? n.name : '',
+              value: typeof n.value === 'number' ? n.value : 0,
+              unit: typeof n.unit === 'string' ? n.unit : '',
+            }))
+        : [],
+    }));
+
+  return { usdaSourceUsed, nutritionSourceLabel: label, usdaItems };
+}
+
 function parseMealPlanJson(mealPlan: Json): {
   title: string;
   summary: string;
@@ -338,6 +383,7 @@ export function DietPlannerPage() {
         ) : (
           plans.map((plan) => {
             const parsed = parseMealPlanJson(plan.meal_plan);
+            const nutrition = parseNutritionSummary(plan.nutrition_summary);
             return (
               <Card key={plan.id}>
                 <CardHeader className="pb-3">
@@ -349,8 +395,13 @@ export function DietPlannerPage() {
                         {new Date(plan.created_at).toLocaleString()}
                       </CardDescription>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="mint">On-Demand Plan</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="neutral">Gemini AI Suggestions</Badge>
+                      <Badge variant={nutrition.usdaSourceUsed ? 'mint' : 'peach'}>
+                        {nutrition.usdaSourceUsed
+                          ? 'USDA Reference Verified'
+                          : 'USDA Reference Unavailable'}
+                      </Badge>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -365,6 +416,25 @@ export function DietPlannerPage() {
                 <CardContent className="space-y-3 text-sm">
                   {parsed.summary && (
                     <p className="text-[var(--color-text-secondary)]">{parsed.summary}</p>
+                  )}
+
+                  {nutrition.usdaSourceUsed && nutrition.usdaItems.length > 0 && (
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-secondary)]/40 p-3">
+                      <p className="text-xs font-semibold text-[var(--color-primary-strong)]">
+                        USDA FoodData Central Reference Nutrients
+                      </p>
+                      <div className="mt-1.5 space-y-1">
+                        {nutrition.usdaItems.map((item, idx) => (
+                          <p key={`${item.name}-${idx}`} className="text-xs text-[var(--color-text-primary)]">
+                            <span className="font-medium">{item.name}:</span>{' '}
+                            {item.nutrients
+                              .filter((n) => n.name)
+                              .map((n) => `${n.name} ${n.value} ${n.unit}`.trim())
+                              .join(' · ')}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
                   )}
 
                   {parsed.meals.length > 0 && (

@@ -265,7 +265,8 @@ export async function processHybridAssistantQuestion(input: {
       };
     }
 
-    const next = upcoming[0];
+    const nowMs = Date.now();
+    const next = upcoming.find((c) => new Date(c.appointment_at).getTime() >= nowMs) ?? upcoming[0];
     return {
       intent,
       usedExternalAi: false,

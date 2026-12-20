@@ -288,4 +288,65 @@ describe('Phase 8 Web Push & Cron Edge Function security checks', () => {
     expect(swCode).toContain("self.addEventListener('push'");
     expect(swCode).toContain("self.addEventListener('notificationclick'");
   });
+
+  it('unsubscribes and renews existing browser push subscriptions bound to an older VAPID key', async () => {
+    const oldKey = new Uint8Array(65).fill(1);
+    const newPubKey = 'B'.padEnd(87, 'A');
+    vi.stubEnv('VITE_VAPID_PUBLIC_KEY', newPubKey);
+
+    const oldUnsubscribe = vi.fn(async () => true);
+    const oldSub = {
+      endpoint: 'https://push.example/old-endpoint',
+      options: { applicationServerKey: oldKey.buffer },
+      unsubscribe: oldUnsubscribe,
+      toJSON: () => ({ endpoint: 'https://push.example/old-endpoint' }),
+    } as unknown as PushSubscription;
+
+    const newSub = {
+      endpoint: 'https://push.example/new-endpoint',
+      toJSON: () => ({ endpoint: 'https://push.example/new-endpoint', keys: { p256dh: 'x', auth: 'y' } }),
+    } as unknown as PushSubscription;
+
+    const subscribeSpy = vi.fn(async () => newSub);
+    const dbUpdateEq2 = vi.fn(async () => ({ error: null }));
+    const dbUpdateEq1 = vi.fn(() => ({ eq: dbUpdateEq2 }));
+    const dbUpdateSpy = vi.fn(() => ({ eq: dbUpdateEq1 }));
+    const dbUpsertSpy = vi.fn(async () => ({ error: null }));
+
+    vi.spyOn(supabaseService, 'getSupabaseClient').mockReturnValue({
+      functions: { invoke: vi.fn(async () => ({ error: new Error('fallback') })) },
+      from: vi.fn(() => ({
+        update: dbUpdateSpy,
+        upsert: dbUpsertSpy,
+      })),
+    } as never);
+
+    const pushManagerMock = {
+      getSubscription: vi.fn(async () => oldSub),
+      subscribe: subscribeSpy,
+    };
+
+    vi.stubGlobal('Notification', {
+      permission: 'granted',
+      requestPermission: vi.fn(async () => 'granted'),
+    });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        register: vi.fn(async () => ({ pushManager: pushManagerMock })),
+        ready: Promise.resolve({ pushManager: pushManagerMock }),
+      },
+    });
+
+    const { enableBrowserPushNotifications } = await import('@/features/reminders/pushClient');
+    const result = await enableBrowserPushNotifications(MOCK_USER_ID);
+
+    expect(oldUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(dbUpdateSpy).toHaveBeenCalledWith({ is_active: false });
+    expect(subscribeSpy).toHaveBeenCalledTimes(1);
+    expect(result.endpoint).toBe('https://push.example/new-endpoint');
+
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 });

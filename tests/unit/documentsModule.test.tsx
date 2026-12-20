@@ -254,4 +254,21 @@ describe('Phase 6 process-document Edge Function security checks', () => {
     expect(fnSource).toContain("verificationStatus: 'pending_review'");
     expect(fnSource).not.toMatch(/body\.userId/i);
   });
+
+  it('classifies pharmacy bills and vaccination cards accurately even when tablet dosage tokens appear', () => {
+    const pharmacyBill = parseDocumentText(
+      'Apollo Pharmacy Tax Invoice\nDate: 14 Dec 2026\nDolo 650mg Tablet Strip\nGST Total Paid: INR 120',
+      'receipt.pdf',
+      'pdf-text'
+    );
+    expect(pharmacyBill.documentType).toBe('medical_bill');
+    expect(pharmacyBill.documentDate).toBe('2026-12-14');
+
+    const vaccineCard = parseDocumentText(
+      'COVID-19 Vaccination Certificate\nDose 2 Booster 0.5 ml',
+      'certificate.png',
+      'ocr-image'
+    );
+    expect(vaccineCard.documentType).toBe('vaccination_card');
+  });
 });
